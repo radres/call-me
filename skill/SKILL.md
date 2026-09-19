@@ -290,6 +290,16 @@ threads apart — the `set_title` tool on channel-enabled hosts, otherwise:
 callme title "flaky test fix"
 ```
 
+> Also: `call`'s `question` is capped at **600 characters** of spoken text and
+> returns a hard 422 above it. Draft the question short rather than trimming
+> after a rejection. `timeout_seconds` is capped at **300** by the server even
+> though the MCP schema advertises 900 (verified 2026-09-19) — the same 422
+> reports both violations at once.
+>
+> Never put digits the human must read back (IBAN, account number, one-time
+> code, long URL) in the spoken `question`. Send them with `text` first, then
+> call and point at the text; speech transcription mangles them.
+
 ## Manual listen fallback
 
 `callme listen` long-polls and exits when an event arrives (user text,
