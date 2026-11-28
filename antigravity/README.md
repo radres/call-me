@@ -12,17 +12,19 @@ thinking; /call-me carries its words to your phone and your answer back.
 
 ## Setup
 
-1. Install the plugin:
+1. Install /call-me on your phone from the
+   [App Store](https://callmemcp.com/go/antigravity) (iPhone) or
+   [Google Play](https://callmemcp.com/go/play-antigravity) (Android).
+2. Install the plugin:
 
    ```bash
    git clone https://github.com/radres/call-me
    agy plugin install call-me/antigravity
    ```
 
-   (or from the Antigravity Marketplace once it is listed).
-2. Install /call-me on your phone from the
-   [App Store](https://callmemcp.com/go/antigravity) (iPhone) or
-   [Google Play](https://callmemcp.com/go/play-antigravity) (Android).
+   (or from the Antigravity Marketplace once it is listed). For the MCP server
+   alone: `agy mcp add call-me https://callmemcp.com/mcp`. Full guide:
+   [callmemcp.com/antigravity](https://callmemcp.com/antigravity/).
 3. Open the app and give your agent the 10-digit number under **My Number**.
    That number is not a phone number and it is the only credential: no login,
    no OAuth, no API key.

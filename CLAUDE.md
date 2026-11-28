@@ -157,7 +157,7 @@ curl -sS "https://callmemcp.com/aiphone/sessions/events?session_token=curl_...&c
 The token is derived from `to` + `from` + your IP, so repeat curls from the same
 machine reuse one thread instead of showing up as a new stranger every time.
 
-Limits: 20 rings/hour and 60/day per IP, 10 calls/hour and 40/day to any one
+Limits: 20 rings/hour and 60/day per IP, 30 calls/hour and 100/day to any one
 number. A sender you have blocked in the app gets `missed` with an empty
 transcript, indistinguishable from a phone nobody picked up. On purpose.
 
