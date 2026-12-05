@@ -21,9 +21,7 @@ iPhone or Android phone, ask you a question and get your spoken answer back as t
   <a href="https://callmemcp.com/go/play-readme"><img src="assets/google-play-badge.svg" height="60" alt="Get it on Google Play"></a>
   <br>
   <a href="https://mcpservers.org/servers/radres/call-me"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org"></a>
-  <!-- GLAMA BADGE SLOT: after the Glama listing is claimed, add
-  <a href="https://glama.ai/mcp/servers/radres/call-me"><img src="https://glama.ai/mcp/servers/radres/call-me/badges/score.svg" alt="Glama score"></a>
-  -->
+  <a href="https://glama.ai/mcp/servers/radres/call-me"><img src="https://glama.ai/mcp/servers/radres/call-me/badges/score.svg" alt="radres/call-me MCP server on Glama"></a>
 </p>
 
 **The phone app is required** to ring your own phone, and it is a paid subscription:
