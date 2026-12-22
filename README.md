@@ -30,6 +30,8 @@ iPhone or Android phone, ask you a question and get your spoken answer back as t
   <a href="https://glama.ai/mcp/servers/radres/call-me"><img src="https://glama.ai/mcp/servers/radres/call-me/badges/score.svg" alt="radres/call-me MCP server on Glama"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-radres-call-me-86ee47af/badge.svg)](https://www.tensorblock.co/mcp/servers/github-radres-call-me-86ee47af)
+
 **The phone app is required** to ring your own phone, and it is a paid subscription:
 [App Store (iPhone)](https://callmemcp.com/go/readme) ·
 [Google Play (Android)](https://callmemcp.com/go/play-readme).
