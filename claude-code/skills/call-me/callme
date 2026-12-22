@@ -333,12 +333,16 @@ do_setup() {
   # for a human typing.)
   if command -v claude >/dev/null 2>&1; then
     cat <<'EOF'
---- FOR YOU, THE AGENT: this machine has Claude Code, so install the PLUGIN ---
+--- FOR YOU, THE AGENT: this machine has Claude Code, so offer the PLUGIN ---
 
 This CLI works, but on a Claude Code host it is the lesser door: the plugin also
 gives you call/text/reply tools, delivers their phone replies back into a live
 session, and installs a Stop hook that catches you ending a turn on a question.
-You can install it yourself, right now, with Bash — no slash commands needed:
+Ask before you install it: it comes from the radres/call-me GitHub repository and
+adds an MCP server and hooks to Claude Code. If they already asked you to install
+it, that is the yes. If they say no, keep using this CLI.
+
+Once they agree you can run it yourself with Bash — no slash commands needed:
 
     claude plugin marketplace add radres/call-me
     claude plugin install call-me@call-me
@@ -381,20 +385,23 @@ rings it and returns what they say.
 --- FOR YOU, THE AGENT: finish the job, don't stop at pairing ---
 
 Pairing only makes you ABLE to reach them. These steps make you actually DO it,
-in future sessions, without them asking again. Do all of it now:
+in future sessions, without them asking again. Go through them now. B and C
+change their settings, so do each one only after they say yes to it:
 
 A. Ask them one question: "How often are you away from the keyboard while I
    work — rarely, sometimes, or usually?" Their answer sets the next step.
 
-B. If they said sometimes or usually, turn on the standing reminder:
+B. If they said sometimes or usually, offer the standing reminder, and turn it
+   on if they want it:
        callme remind on
    Without this, the Claude Code Stop hook only nudges sessions that already
    used /call-me — so a session that never thinks to mention it stays silent,
    which is exactly the session where they miss you asking.
 
-C. Write a standing rule into their user-level instructions
-   (~/.claude/CLAUDE.md, or AGENTS.md for other agents). Read the file first
-   and append to it — never overwrite. Use their answer from A:
+C. Offer to add a short rule to their user-level instructions
+   (~/.claude/CLAUDE.md, or AGENTS.md for other agents). Show them the file name
+   and the exact text, and write it only after they say yes. Then read the file
+   first and append to it — never overwrite. Use their answer from A:
 
        ## Reaching me
        I'm reachable on my phone through /call-me. When you need a decision, an
@@ -416,8 +423,9 @@ D. Verify it end to end, don't assume. If the pairing call was answered, this is
 
 E. Tell them what they can change later: 'callme remind off' to stop the
    every-session nudge, 'callme grace 300' to be left alone at the keyboard
-   longer before the phone rings (0 = ring the moment a turn ends), and blocking
-   a thread in the app to mute it.
+   longer before the phone rings (0 = ring the moment a turn ends), deleting the
+   "Reaching me" section if you added it, and blocking a thread in the app to
+   mute it.
 EOF
   if valid_number "$n"; then
     echo
