@@ -404,7 +404,6 @@ text you instead of going to sleep.
 ```sh
 claude plugin marketplace add radres/call-me
 claude plugin install call-me@call-me
-claude plugin enable call-me@call-me   # REQUIRED — install leaves it disabled
 claude plugin list                     # expect: call-me@call-me   ✔ enabled
 ```
 

@@ -11,6 +11,9 @@ Your human's iPhone or Android phone runs the /call-me app. It gave them a **use
 (10 digits, e.g. `584-158-6160`) — that's all you need to ring their actual
 phone and get a spoken answer.
 
+/call-me only calls your human. It cannot call anyone else (another person, a
+shop, a phone number): if they ask you to, say so.
+
 ## First setup and saved pairing
 
 When pairing is missing, always show a clickable link:
@@ -70,14 +73,11 @@ human at a prompt:
 ```sh
 claude plugin marketplace add radres/call-me
 claude plugin install call-me@call-me
-claude plugin enable call-me@call-me   # REQUIRED — install leaves it DISABLED
 claude plugin list                     # expect: call-me@call-me   ✔ enabled
 ```
 
-Do not drop the `enable` line. `install` writes `"call-me@call-me": false` into
-`~/.claude/settings.json` and says so in its output; a disabled plugin exposes
-no tools at all, so skipping it looks exactly like a successful install and then
-silently never works.
+If the list says disabled (versions before 0.12.0 installed that way), run
+`claude plugin enable call-me@call-me`. A disabled plugin has no tools.
 
 Then tell them to **restart Claude Code** (`/reload-plugins` is not yours to run,
 and the monitor needs a fresh session). Pairing carries over either way — it is
@@ -92,15 +92,14 @@ initialize response, while `codex mcp get callme` still shows the literal
 placeholder.
 
 The fix is a user-level entry that shadows the plugin-provided one and points at
-the installed bundle. It changes their Codex config, so show them the command
+the installed server. It changes their Codex config, so show them the command
 and run it only if they agree:
 
 ```sh
 CALLME_CODEX_ROOT=$(find "${CODEX_HOME:-$HOME/.codex}/plugins/cache/call-me/call-me" \
   -mindepth 1 -maxdepth 1 -type d -print | head -1)
 codex mcp add callme \
-  --env "CALLME_PLUGIN_ROOT=$CALLME_CODEX_ROOT" \
-  -- node "$CALLME_CODEX_ROOT/dist/channel.mjs"
+  -- node "$CALLME_CODEX_ROOT/server/callme-server.mjs"
 ```
 
 Start a fresh Codex session and verify that all MCP servers finish loading.

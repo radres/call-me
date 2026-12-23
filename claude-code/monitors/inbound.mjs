@@ -1,33 +1,44 @@
 #!/usr/bin/env node
 
+// The inbox monitor. It hands Claude the texts, voice messages and live calls the
+// paired human sends from the /call-me app, also while Claude is working. (The
+// idle listener, listener/listen.mjs, covers the time between turns.)
+//
+// It runs in every session but does nothing until this session has a /call-me
+// thread, which happens when Claude first texts, calls or names it. It reads only
+// THIS session's thread file (by CLAUDE_CODE_SESSION_ID, or by the claude pid for
+// Remote Control sessions, like the hooks), never creates one, and only ever
+// reads from the service. It delivers only what the paired human sent.
+
+import { join } from "node:path";
 import {
+  apiBase,
   beatMonitor,
-  channelClaimed,
+  callmeClientHeader,
   clearWaiter,
   currentUserNumber,
   forgetCachedNumber,
+  hookSessionKey,
   inboundCursorPath,
   isValidNumber,
+  listeningOn,
   readJson,
-  stateFileFor,
+  stateDir,
   writeJsonPrivate,
 } from "../lib/callme-config.mjs";
 import { isFromPairedUser, notificationText } from "../lib/inbound-events.mjs";
 
-const api = (
-  process.env.AIPHONE_API ||
-  "https://callmemcp.com/aiphone"
-).replace(/\/$/, "");
+const HUMAN_SENT = new Set(["message", "voicemail"]);
+const CLIENT = callmeClientHeader("monitor");
+
+const api = apiBase();
 const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-const projectName = projectDir.split("/").filter(Boolean).at(-1) || "project";
-// Same key derivation as channel.mjs (shared helper) so both processes agree on
-// which session file they share — otherwise one Claude gets two phone threads.
-const sessionFile = stateFileFor({ projectDir });
-const claudeSessionId = (process.env.CLAUDE_CODE_SESSION_ID || "").replace(/[^A-Za-z0-9-]/g, "");
-const stateKey = claudeSessionId || projectDir.replace(/[^A-Za-z0-9]+/g, "-");
-// Shared with the MCP server's channel pump, so whichever transport takes over
-// resumes at the same place in the thread instead of replaying it.
-const cursorFile = inboundCursorPath(stateKey);
+// Set once this session's own thread file is found (ownSession()): the key the
+// MCP server wrote it under, which the hooks resolve to as well.
+let stateKey = "";
+// Shared with the idle listener, so whichever
+// transport takes over resumes at the same place in the thread.
+let cursorFile = "";
 
 // The paired number lives in ~/.aiphone/config.json (see lib/callme-config.mjs).
 // Re-read it every poll: pairing from another terminal, or a re-pair to a new
@@ -57,40 +68,52 @@ let stopping = false;
 process.on("SIGINT", () => { stopping = true; });
 process.on("SIGTERM", () => { stopping = true; });
 
+if (!listeningOn()) {
+  // Turned off by the human (CALLME_NO_LISTEN=1, "listen": false): idle until the
+  // session ends, so the harness does not restart it in a loop.
+  // A bare never-settling promise would let Node exit (no timers left); a timer
+  // keeps it up, and the harness's SIGTERM ends it.
+  process.on("SIGTERM", () => process.exit(0));
+  process.on("SIGINT", () => process.exit(0));
+  await new Promise(() => setInterval(() => {}, 3_600_000));
+}
 await waitUntilPaired();
+let session = await ownSession();
 // Tells the idle listener (listener/listen.mjs) that this monitor is delivering,
 // so the two never both put a message in front of the model. On a timer, not per
 // poll: most of this process's life is spent inside a 50 s long poll.
 beatMonitor(stateKey);
 setInterval(() => beatMonitor(stateKey), 10_000).unref();
-let session = await waitForSharedSessionWithRetry();
 let cursor = restoreCursor(session.session_token);
 
 while (!stopping) {
   try {
     forgetCachedNumber();
+    // The idle listener saves the same cursor file when it delivers. If it did
+    // while this monitor was stalled (the Mac slept, so this heartbeat went
+    // stale), start after what it delivered instead of handing it over again.
+    cursor = Math.max(cursor, restoreCursor(session.session_token));
     const query = new URLSearchParams({
       session_token: session.session_token,
       cursor: String(cursor),
       wait: "50",
     });
-    const response = await requestJson(`/sessions/events?${query}`, { timeoutMs: 60_000 });
-    cursor = response.cursor;
+    const response = await getJson(`/sessions/events?${query}`, 60_000);
+    // Read it again: a poll that was in flight across the stall still returns
+    // what the listener delivered meanwhile. Skip that, and never save a cursor
+    // lower than the one in the file.
+    const delivered = restoreCursor(session.session_token);
+    cursor = Math.max(response.cursor, delivered);
 
     for (const event of response.events) {
-      if (!isFromPairedUser(event, pairedNumber())) continue;
+      if (Number.isInteger(event.id) && event.id <= delivered) continue;
+      // Only what the human sent (texts, voice messages, live calls). A missed or
+      // declined call is this agent's own call coming back; the call tool already
+      // reported it, and a notification for it invites a ring-again loop.
+      if (!HUMAN_SENT.has(event.type) || !isFromPairedUser(event, pairedNumber())) continue;
       // Answering from the phone IS answering. Disarm the Stop hook's waiter so
       // it cannot later wake the model to say "they never answered".
       clearWaiter(stateKey);
-      // If the MCP server's channel pump is delivering this session's events,
-      // printing here would put every message in the model's context TWICE.
-      // Checked per event rather than once at startup: the pump can appear or
-      // die at any point in a long session, and this is the only place where
-      // getting it wrong is visible to the human.
-      //
-      // The cursor still advances either way, so nothing is replayed when the
-      // pump goes away and this monitor takes delivery back.
-      if (channelClaimed(stateKey)) continue;
       // Claude monitors deliver each stdout line as an inbound notification.
       // Keep the entire instruction on one line; diagnostics belong on stderr.
       process.stdout.write(`${notificationText(event)}\n`);
@@ -98,60 +121,33 @@ while (!stopping) {
     saveCursor();
   } catch (error) {
     console.error(`/call-me monitor poll failed: ${error.message}`);
-    await delay(2_000);
-    session = await waitForSharedSessionWithRetry();
+    // A 401 means this thread's session is gone; the MCP server writes a new
+    // file the next time the session texts, calls or names its thread.
+    await delay(error.status === 401 || error.status === 404 ? 30_000 : 2_000);
+    session = await ownSession();
+    cursor = restoreCursor(session.session_token);
   }
 }
 
-// A backend outage (e.g. 502 while the server restarts) must never kill the
-// monitor: waitForSharedSession throws on its unguarded POST /sessions, which
-// previously crashed the process. Retry forever with capped backoff instead.
-async function waitForSharedSessionWithRetry() {
-  for (let backoffMs = 5_000; ; backoffMs = Math.min(backoffMs * 2, 60_000)) {
+/**
+ * This Claude session's own thread, once it has one. Reads files only: no
+ * network until the session has registered, and it never creates a session, so
+ * an unused Claude gets no thread on the phone.
+ */
+async function ownSession() {
+  for (;;) {
     if (stopping) process.exit(0);
-    try {
-      return await waitForSharedSession();
-    } catch (error) {
-      console.error(`/call-me monitor session re-establish failed (retrying in ${backoffMs / 1000}s): ${error.message}`);
-      await delay(backoffMs);
-    }
-  }
-}
-
-async function waitForSharedSession() {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    try {
-      const saved = readJson(sessionFile);
+    const key = hookSessionKey(process.env.CLAUDE_CODE_SESSION_ID);
+    if (key) {
+      const saved = readJson(join(stateDir(), `claude-session-${key}.json`));
       if (saved?.api === api && saved.session?.session_token) {
-        await validateSession(saved.session.session_token);
+        stateKey = key;
+        cursorFile = inboundCursorPath(key);
         return saved.session;
       }
-    } catch {
-      // The MCP server normally creates the shared session first.
     }
-    await delay(200);
+    await delay(2_000);
   }
-
-  const created = await requestJson("/sessions", {
-    method: "POST",
-    body: { label: `Claude: ${projectName}` },
-  });
-  writeJsonPrivate(sessionFile, {
-    api,
-    userNumber: pairedNumber(),
-    session: created,
-    cursor: 0,
-  });
-  return created;
-}
-
-async function validateSession(sessionToken) {
-  const query = new URLSearchParams({
-    session_token: sessionToken,
-    cursor: "0",
-    wait: "0",
-  });
-  await requestJson(`/sessions/events?${query}`);
 }
 
 function restoreCursor(sessionToken) {
@@ -171,15 +167,18 @@ function saveCursor() {
   }
 }
 
-async function requestJson(path, { method = "GET", body, timeoutMs = 30_000 } = {}) {
+async function getJson(path, timeoutMs) {
   const response = await fetch(`${api}${path}`, {
-    method,
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    // Same harness name as the MCP server and the listener (callmeClientHeader).
+    headers: { "x-callme-client": CLIENT },
     signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}: ${text}`);
+  if (!response.ok) {
+    const error = new Error(`GET ${path.split("?")[0]} returned ${response.status}: ${text}`);
+    error.status = response.status;
+    throw error;
+  }
   return text ? JSON.parse(text) : {};
 }
 

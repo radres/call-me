@@ -1,5 +1,5 @@
 {
-  "description": "Wakes Claude when the paired human texts or leaves a voice message from the /call-me app (a background listener that runs while the session is idle), and when a turn ends on a question the human has not answered, starts a grace period that can wake Claude to text or call them. The hooks never dial; the model does.",
+  "description": "Stop: if a turn in a session that uses /call-me ends on an open question, start a grace period, and remind Claude to reach you if you stay silent. Stop and SessionStart: while the session is idle, wait for a text or voice message from your phone and wake Claude with it. UserPromptSubmit and SessionEnd: cancel that grace period; if you turned on list_sessions, ask Claude to name the session. No hook calls or texts anyone.",
   "hooks": {
     "Stop": [
       {
@@ -12,7 +12,9 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/listener/listen.mjs\"",
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 86400,
+            "rewakeSummary": "Message from /call-me",
+            "rewakeMessage": "Your human reached out through the /call-me app (not typed at the keyboard)."
           }
         ]
       }
@@ -23,6 +25,10 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/answer-seen.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/title-nudge.mjs\""
           }
         ]
       }
@@ -48,7 +54,9 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/listener/listen.mjs\"",
             "asyncRewake": true,
-            "timeout": 86400
+            "timeout": 86400,
+            "rewakeSummary": "Message from /call-me",
+            "rewakeMessage": "Your human reached out through the /call-me app (not typed at the keyboard)."
           }
         ]
       }

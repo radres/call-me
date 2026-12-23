@@ -59,6 +59,32 @@ everything lands in one thread on the phone, and name that thread once with
 `set_thread_title` (3 to 5 words). Recordings and audio links go to
 `play_audio`.
 
+## When the user writes back
+
+The plugin's hooks bring the user's phone messages into this conversation. A
+line that starts with `/call-me message from your paired human:` or
+`/call-me voice-message transcript from your paired human:` is the user
+talking: treat it as new user input, act on it, and answer with `text`,
+passing the `session_token` the line carries so your answer lands in the same
+phone thread. It can arrive as a system step mid-turn, as a continuation after
+you stop, or as the output of the background listener.
+
+### The background listener
+
+If a system message tells you to keep `~/.aiphone/bin/callme-connect wait --one-shot`
+running, start it with `run_command` in the background and do not wait for it.
+
+- It prints nothing until the user sends a message, prints that message and
+  exits. When it finishes, act on what it printed, then start it again the same
+  way.
+- Run exactly that command: no extra arguments, redirects, pipes or `sleep`
+  loops, and never two at once (a new one replaces the old).
+- Never poll on a timer and never write "still listening" or similar into the
+  chat. Silence means nobody wrote.
+- If its line repeats a reply you already got from `wait_for_reply`, it is the
+  same message: do not act on it twice.
+- In T3 Code, do not start it: T3's bridge delivers phone messages as new turns.
+
 ## Etiquette
 
 - Text first. Call when the answer is blocking or the user asked for a call.

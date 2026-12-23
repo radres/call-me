@@ -1,0 +1,285 @@
+[
+  {
+    "name": "call",
+    "title": "Call your human",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "Call the paired human, read your text aloud word for word, and wait for what they say back (transcribed). It only calls them: it cannot call anyone else (another person, a shop, a phone number), so say so if you are asked to. The text can be a question, a status update or a summary of the day ahead; up to 2000 characters, about two minutes of speech. The line stays up after their answer (they hear a hold sound while you think): continue with say, and end with hang_up as soon as you are done. Every call works this way. voice picks who speaks, female first: bella (default), sarah, jessica, ... or male roger, eric, brian, ...; it sticks for your later calls.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "What to say, spoken exactly as written. A question, an update or a briefing."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 300,
+          "default": 300
+        },
+        "keep_open": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ignored: the line always stays open after the first answer and the result carries call_id and open:true."
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Language you are speaking (\"tr\", \"pt-BR\"), so the call's own short lines match it."
+        },
+        "voice": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Who speaks, female first (default \"bella\"). female: bella, sarah, jessica, matilda, laura, alice (british), lily (british); neutral: river; male: roger, eric, chris, brian, will, liam, bill, george (british), daniel (british), charlie (australian). \"female\" or \"male\" picks the first of that kind. Your choice sticks for this session's later calls until you pass another; empty keeps it, or else uses the voice the person chose in their app."
+        },
+        "urgent": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when it cannot wait, or they asked for this call (a wake-up call, a reminder they set, \"call me at 9\"). If a result says back_off, they have stopped picking up: text them instead, and call only with urgent true."
+        },
+        "hold_sound": {
+          "type": "string",
+          "enum": [
+            "keyboard",
+            "hold_music",
+            "none"
+          ],
+          "description": "What they hear while you think: keyboard (typing, the default), hold_music or none. It sticks for them; set none when they ask for no typing sound. Empty keeps theirs."
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "method": "POST",
+      "path": "/calls",
+      "rename": {
+        "question": "text",
+        "timeout_seconds": "timeout_s"
+      },
+      "inject": {
+        "session_token": "session_token",
+        "to": "paired_number"
+      },
+      "timeout_field": "timeout_s"
+    },
+    "reached_out": "call"
+  },
+  {
+    "name": "say",
+    "title": "Say the next line",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "In an open call, speak the next line and wait for their answer. Same result shape as call; open:false means the call has ended. Anything they say while you think reaches you at once as a /call-me message, and again with their answer as said_while_waiting.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "integer",
+          "description": "call_id from the call result"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "What to say next"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 300,
+          "default": 300
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Switch the call's language; empty keeps it"
+        },
+        "voice": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Switch the voice from this line on; empty keeps it. Who speaks, female first (default \"bella\"). female: bella, sarah, jessica, matilda, laura, alice (british), lily (british); neutral: river; male: roger, eric, chris, brian, will, liam, bill, george (british), daniel (british), charlie (australian). \"female\" or \"male\" picks the first of that kind. Your choice sticks for this session's later calls until you pass another; empty keeps it, or else uses the voice the person chose in their app."
+        },
+        "hold_sound": {
+          "type": "string",
+          "enum": [
+            "keyboard",
+            "hold_music",
+            "none"
+          ],
+          "description": "What they hear while you think: keyboard (typing, the default), hold_music or none. It sticks for them; set none when they ask for no typing sound. Empty keeps theirs."
+        }
+      },
+      "required": [
+        "call_id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "method": "POST",
+      "path": "/calls/{call_id}/say",
+      "rename": {
+        "timeout_seconds": "timeout_s"
+      },
+      "inject": {
+        "session_token": "session_token"
+      },
+      "timeout_field": "timeout_s"
+    },
+    "reached_out": "call"
+  },
+  {
+    "name": "hang_up",
+    "title": "End the call",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "End a call you placed, optionally with a last spoken line (\"Thanks, talk later.\").",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Goodbye line; empty just hangs up"
+        }
+      },
+      "required": [
+        "call_id"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "method": "POST",
+      "path": "/calls/{call_id}/hangup",
+      "inject": {
+        "session_token": "session_token"
+      }
+    }
+  },
+  {
+    "name": "play_audio",
+    "title": "Play audio to your human",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "Bigger and longer audio goes here. Call the paired human and play a recording as a phone call: a podcast, a long narration you rendered, a voice memo, music. source is a link (YouTube, SoundCloud, a podcast page, a direct .mp3/.m4a/.wav/.ogg/.flac link) or the audio_id of a local file uploaded first with: curl --data-binary @file.m4a \"https://callmemcp.com/audio?to=<paired number from ~/.aiphone/config.json>&filename=file.m4a\" (up to 300 MB / 3 hours, kept a day). The voice reads your intro, the title and the length and asks if they want to listen now; on a yes it plays as plain sound until it ends or they hang up. Returns once they answer: status playing (yes) or completed with listened false. Use call for text under 2000 characters.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "A link, or an audio_id from the upload"
+        },
+        "intro": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Said before the offer, e.g. \"Here's the summary of today's standup.\""
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Read out instead of the link's own title"
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Language of your intro (\"tr\"); the offer follows it"
+        },
+        "voice": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Who speaks, female first (default \"bella\"). female: bella, sarah, jessica, matilda, laura, alice (british), lily (british); neutral: river; male: roger, eric, chris, brian, will, liam, bill, george (british), daniel (british), charlie (australian). \"female\" or \"male\" picks the first of that kind. Your choice sticks for this session's later calls until you pass another; empty keeps it, or else uses the voice the person chose in their app."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 300,
+          "default": 300
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "method": "POST",
+      "path": "/audio/play",
+      "rename": {
+        "timeout_seconds": "timeout_s"
+      },
+      "inject": {
+        "session_token": "session_token",
+        "to": "paired_number"
+      },
+      "timeout_field": "timeout_s"
+    },
+    "reached_out": "call"
+  },
+  {
+    "name": "set_title",
+    "title": "Name this session on the phone",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "Name this session's thread on the human's phone: a 3-5 word title and one sentence on what it is about. Call it once you know what they asked for (after their first prompt) and again when the topic shifts. The title and the sentence are stored on the /call-me service and shown in their app and voice switchboard, so they can text or call this session; nothing is texted and nothing rings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "One sentence on what this session is doing, e.g. \"Fixing the flaky checkout test; a fix is in review.\" Leave out to keep the last one."
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "method": "POST",
+      "path": "/sessions/label",
+      "rename": {
+        "title": "label"
+      },
+      "inject": {
+        "session_token": "session_token"
+      }
+    }
+  }
+]

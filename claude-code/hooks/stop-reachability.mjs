@@ -111,7 +111,7 @@ async function main() {
   //
   // That default has an onboarding hole, though — a human who is usually away
   // wants the backstop in sessions that would never think to mention /call-me at
-  // all. `callme remind on` sets always_remind for exactly that case.
+  // all. The settings tool (remind_every_session) sets always_remind for that case.
   if (!alwaysRemind() && !optedInStateFile(sessionId, cwd)) return;
 
   // A phone must be paired — but resolved ONLY through the shared precedence

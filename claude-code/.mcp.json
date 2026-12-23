@@ -1,10 +1,11 @@
 {
   "callme": {
     "command": "node",
-    "args": ["${CLAUDE_PLUGIN_ROOT}/dist/channel.mjs"],
+    "args": [
+      "${CLAUDE_PLUGIN_ROOT}/server/callme-server.mjs"
+    ],
     "env": {
-      "AIPHONE_USER_NUMBER": "${user_config.user_number}",
-      "CALLME_PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}"
+      "AIPHONE_USER_NUMBER": "${user_config.user_number}"
     }
   }
 }

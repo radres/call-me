@@ -4,12 +4,9 @@
 // waits for the human to text or call this session from the /call-me app, and
 // wakes the session when they do.
 //
-// Why it exists: an agent reaches the phone with no setup, but the other
-// direction only works while something on this side asks the server for new
-// events. The inbox monitor does that, but only after the call-me skill was
-// invoked in this session, and only that session; a session that merely texted
-// the human once left a thread on their phone that nobody read. On 2026-11-04
-// 51 texts and voice messages from 21 people had gone unanswered that way.
+// Why it exists: an agent can reach the phone at any time, but a text sent back
+// only arrives if something on this side asks the service for new events. The
+// inbox monitor does that while Claude works; this covers the time between turns.
 //
 // How it wakes anything: Claude Code runs an `asyncRewake` hook in the
 // background, and when it exits 2 its stderr reaches the model as a system
@@ -22,12 +19,15 @@
 //   - Only a session that already has a /call-me thread listens: no session file
 //     means no thread on any phone, so there is nothing to hear.
 //   - Only a text or a voice message from the paired human wakes it
-//     (isFromPairedUser, the filter the monitor and the channel pump use).
+//     (isFromPairedUser, the filter the monitor uses too).
 //   - One listener per session, and the NEWEST wins: a fresh hook stops the old
 //     one, because the harness is sure to be tracking the one it just started.
-//   - It steps aside while the channel pump or the inbox monitor is delivering,
-//     so a message never reaches the model twice. Both heartbeat; this re-checks.
+//   - It steps aside while the inbox monitor is delivering, so a message never
+//     reaches the model twice. The monitor heartbeats; this re-checks.
 //   - It leaves before the harness's hook timeout and when its parent is gone.
+//   - It never starts in a one-shot `claude -p`: that process waits for its
+//     background hooks before it exits, so listening would keep a finished run
+//     open for a day.
 //
 // Opt out with CALLME_NO_LISTEN=1, or `"listen": false` in ~/.aiphone/config.json.
 
@@ -35,7 +35,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
-  channelClaimed,
+  apiBase,
+  callmeClientHeader,
   clearWaiter,
   forgetCachedNumber,
   hookSessionKey,
@@ -53,19 +54,22 @@ import {
 } from "../lib/callme-config.mjs";
 import { isFromPairedUser, notificationText } from "../lib/inbound-events.mjs";
 
-const DEFAULT_API = "https://callmemcp.com/aiphone";
 // hooks.json gives this hook 86400 s; leave well before the harness kills it.
 const MAX_RUN_S = numberFromEnv("CALLME_LISTEN_MAX_S", 86_400 - 600);
 const POLL_WAIT_S = numberFromEnv("CALLME_LISTEN_WAIT_S", 50);
 const DEFER_CHECK_MS = numberFromEnv("CALLME_LISTEN_DEFER_MS", 10_000);
 const WAKE = 2;
 const HUMAN_SENT = new Set(["message", "voicemail"]);
+const CLIENT = callmeClientHeader("listener");
 
 let stopping = false;
 process.on("SIGTERM", () => { stopping = true; process.exit(0); });
 process.on("SIGINT", () => { stopping = true; process.exit(0); });
 
-main().catch(() => process.exit(0));
+// Every way out but a wake is exit 0, which Claude Code drops without a word: a
+// quiet day (MAX_RUN_S), no thread yet, a dead token, a crash. Explicit, so an
+// open stdin or a stray handle can never keep a finished listener alive.
+main().then(() => process.exit(0), () => process.exit(0));
 
 async function main() {
   const input = parseJson(await readStdin()) || {};
@@ -84,8 +88,13 @@ async function main() {
   const sessionFile = sessionFileFor(sessionId, projectDir);
   const saved = readJson(sessionFile);
   const token = saved?.session?.session_token;
-  if (!token) return;
-  const api = (process.env.AIPHONE_API || saved.api || DEFAULT_API).replace(/\/$/, "");
+  const api = apiBase();
+  if (!token || saved.api !== api) return;
+
+  // The hook runs as `sh -c node …` under claude, so watch both: either one
+  // gone means the session is over (a crash skips SessionEnd).
+  const watched = [process.ppid, parentOf(process.ppid)].filter((pid) => pid > 1);
+  if (watched.some(oneShotPrint)) return;
 
   stopOwner(lock);
   writeJsonPrivate(lock, { pid: process.pid, started_at: new Date().toISOString() });
@@ -96,9 +105,6 @@ async function main() {
   };
   process.on("exit", release);
 
-  // The hook runs as `sh -c node …` under claude, so watch both: either one
-  // gone means the session is over (a crash skips SessionEnd).
-  const watched = [process.ppid, parentOf(process.ppid)].filter((pid) => pid > 1);
   const deadline = Date.now() + MAX_RUN_S * 1000;
   const cursorFile = inboundCursorPath(key);
 
@@ -113,7 +119,7 @@ async function main() {
     }
     // Someone else is delivering this session's events. Wait, and take over
     // if they stop.
-    if (channelClaimed(key) || monitorAlive(key)) {
+    if (monitorAlive(key)) {
       await delay(DEFER_CHECK_MS);
       continue;
     }
@@ -127,6 +133,9 @@ async function main() {
           session_token: token,
           cursor: String(cursor),
           wait: String(wait),
+          // Puts this session's thread on their phone the first time, before it
+          // has texted or called (server session_link.py). Still only a read.
+          to: number,
         })}`,
         (wait + 15) * 1000,
       );
@@ -139,14 +148,18 @@ async function main() {
     }
 
     if (!stillOwner(lock)) return;
-    // The monitor or the pump may have started during that poll. Leave the
-    // cursor where it was so they deliver these events, not us.
-    if (channelClaimed(key) || monitorAlive(key)) continue;
+    // The monitor may have started during that poll. Leave the cursor where it
+    // was so it delivers these events, not us.
+    if (monitorAlive(key)) continue;
 
     const events = Array.isArray(response?.events) ? response.events : [];
-    const next = Number.isInteger(response?.cursor) ? response.cursor : cursor;
+    // The monitor shares this cursor file. Anything it delivered while this poll
+    // was out is past the file's cursor now: skip it, and never move the file back.
+    const delivered = restoreCursor(cursorFile, token);
+    const next = Math.max(Number.isInteger(response?.cursor) ? response.cursor : cursor, delivered);
     const lines = [];
     for (const event of events) {
+      if (Number.isInteger(event.id) && event.id <= delivered) continue;
       // Only what the human sent. A missed or declined call is this agent's
       // own call coming back; the call tool already reported it, and waking an
       // idle session for it invites a ring-again loop.
@@ -156,14 +169,16 @@ async function main() {
     saveCursor(cursorFile, token, next);
     if (lines.length) {
       clearWaiter(key);
-      process.stderr.write(`${lines.join("\n")}\n`);
+      // A pipe write is asynchronous on macOS: let a long voice transcript
+      // drain before exiting, or the wake reaches the model cut short.
+      await new Promise((resolve) => process.stderr.write(`${lines.join("\n")}\n`, resolve));
       process.exit(WAKE);
     }
     if (POLL_WAIT_S === 0) await delay(1_000);
   }
 }
 
-/** Same file channel.mjs and the monitor use for this session's thread. */
+/** Same file the MCP server and the monitor use for this session's thread. */
 function sessionFileFor(sessionId, projectDir) {
   const id = String(sessionId || "").replace(/[^A-Za-z0-9-]/g, "");
   if (id) {
@@ -203,6 +218,21 @@ function parentOf(pid) {
   }
 }
 
+/**
+ * `claude -p "…"` answers once and exits. Sessions that stay open also run with
+ * --print (Remote Control, the Agent SDK), but they read turns as they come:
+ * --input-format stream-json. No `ps` (Windows): treat it as a session.
+ */
+function oneShotPrint(pid) {
+  try {
+    const args = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" });
+    if (/^\S*sh(\s|$)/.test(args)) return false; // the shell around it, not claude
+    return /\s(-p|--print)(\s|$)/.test(args) && !/\s--input-format[ =]stream-json(\s|$)/.test(args);
+  } catch {
+    return false;
+  }
+}
+
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -214,7 +244,7 @@ function alive(pid) {
 
 async function getJson(url, timeoutMs) {
   const response = await fetch(url, {
-    headers: { "x-callme-client": "claude-code-listener" },
+    headers: { "x-callme-client": CLIENT },
     signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await response.text();

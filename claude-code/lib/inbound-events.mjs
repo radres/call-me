@@ -1,24 +1,10 @@
 /**
- * One home for "what does an inbound /call-me event mean, and what do we say
- * about it".
+ * What an inbound /call-me event means, and what the model reads about it.
  *
- * There are now TWO transports that deliver the same events into a live Claude
- * session, and they must say identical things:
- *
- *   - monitors/inbound.mjs  — prints one line to stdout; Claude Code turns each
- *     line into an inbound notification. Works on every host, needs a monitor
- *     process per session.
- *   - channel/channel.mjs   — pushes `notifications/claude/channel` down the
- *     already-open MCP stream. No extra process, but it only reaches sessions
- *     that registered this server with `--channels` (see docs/ai-listening.md).
- *
- * Both import this file. Two copies of the wording would drift, and the drift
- * would be invisible: whichever transport is active in a given session is the
- * only one anybody ever reads.
- *
- * Deliberately pure — no network, no fs, no env. The hooks' audit grep
- * (`grep -rE "POST|/calls|curl|fetch|readdir"`) must keep coming back empty for
- * anything they can reach.
+ * Two processes deliver these events into a Claude session: monitors/inbound.mjs
+ * while Claude works, and listener/listen.mjs while it is idle. Both import this
+ * file, so they always say the same thing. It is pure text handling: no network,
+ * no files, no environment.
  */
 
 import { normalizeNumber } from "./callme-config.mjs";
@@ -60,21 +46,6 @@ export function notificationText(event) {
     default:
       return `/call-me event: ${oneLine(JSON.stringify(event.payload))}`;
   }
-}
-
-/**
- * Channel-transport `meta`, rendered by Claude Code as XML attributes on the
- * `<channel source="...">` wrapper.
- *
- * Keys are filtered host-side against /^[a-zA-Z_][a-zA-Z0-9_]*$/ and silently
- * dropped otherwise, so they stay snake_case here. Values must be strings.
- * Carries no message content — the body is already in the text, and duplicating
- * it into an attribute would double it in the model's context.
- */
-export function eventMeta(event) {
-  const meta = { kind: String(event.type || "event") };
-  if (event.id !== undefined && event.id !== null) meta.event_id = String(event.id);
-  return meta;
 }
 
 function oneLine(value) {

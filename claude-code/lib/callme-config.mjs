@@ -5,8 +5,7 @@
 // through the same precedence rules, so pairing once from any of them teaches
 // all the others — including sessions that are already running.
 //
-// Imported by channel/channel.mjs (esbuild inlines it into dist/channel.mjs)
-// and by monitors/inbound.mjs (plain runtime import; lib/ ships in the plugin).
+// Imported by the MCP server (server/), the hooks, the monitors and the listener.
 
 import {
   chmodSync,
@@ -21,8 +20,48 @@ import {
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const CONFIG_VERSION = 1;
+
+const SERVICE = "https://callmemcp.com/aiphone";
+
+/**
+ * The /call-me service: the only host this plugin ever contacts. AIPHONE_API can
+ * point it at a test server on this same computer, and at nothing else.
+ */
+export function apiBase() {
+  const override = process.env.AIPHONE_API || "";
+  return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(override)
+    ? override.replace(/\/$/, "")
+    : SERVICE;
+}
+
+let pluginVersionCache;
+
+/** This plugin's version, read from its manifest (.claude-plugin/plugin.json). */
+export function pluginVersion() {
+  if (pluginVersionCache === undefined) {
+    let manifest = null;
+    try {
+      manifest = readJson(fileURLToPath(new URL("../.claude-plugin/plugin.json", import.meta.url)));
+    } catch {}
+    pluginVersionCache = typeof manifest?.version === "string" ? manifest.version : "";
+  }
+  return pluginVersionCache;
+}
+
+/**
+ * What the hooks and the monitor send as `x-callme-client`. The server keeps the
+ * last non-empty value on the session and names the agent's harness after the
+ * part before the "/" (server call_backoff.harness), which the Switchboard groups
+ * by. So every part of this plugin says "claude-code/<version>", as the MCP server
+ * does, and the role goes after a space: a bare "claude-code-listener" (up to
+ * 0.11.2) made an idle session a different agent from the same session at work.
+ */
+export function callmeClientHeader(role) {
+  return `claude-code/${pluginVersion() || "0"}${role ? ` (${role})` : ""}`;
+}
 
 export function normalizeNumber(value) {
   return String(value ?? "").replace(/\D/g, "");
@@ -47,8 +86,8 @@ export function configPath() {
 }
 
 /**
- * Per-session state file key. channel.mjs and inbound.mjs MUST agree on this or
- * they create two sessions (two threads on the phone) for one Claude.
+ * Per-session state file key. The MCP server and the monitor MUST agree on this
+ * or they read two different threads for one Claude.
  */
 export function stateFileFor({ projectDir } = {}) {
   const claudeSessionId = (process.env.CLAUDE_CODE_SESSION_ID || "").replace(/[^A-Za-z0-9-]/g, "");
@@ -146,8 +185,9 @@ export function stateKey({ sessionId, projectDir } = {}) {
  * Has the human asked to be reminded in EVERY session, not just ones that have
  * already used /call-me? Off by default: the reminder is then scoped to sessions
  * that opted in by using the skill. Onboarding turns it on for humans who are
- * usually away from the keyboard (`callme remind on`), which is what makes the
- * backstop work in a session that would otherwise never mention /call-me.
+ * usually away from the keyboard and say yes to it (the settings tool,
+ * remind_every_session), which is what makes the backstop work in a session that
+ * would otherwise never mention /call-me.
  */
 export function alwaysRemind() {
   return readConfig()?.always_remind === true;
@@ -259,7 +299,7 @@ export function clearWaiter(stateKey) {
 
 /**
  * How long the human gets to answer at the keyboard before the model is woken to
- * phone them. env override -> config.json (`callme grace`) -> 2 minutes.
+ * phone them. env override -> config.json (answer_grace_s) -> 2 minutes.
  * 0 disables the wait, i.e. remind at the instant the turn ends.
  */
 export function answerGraceSeconds() {
@@ -295,63 +335,14 @@ export function touchStamp(file) {
   }
 }
 
-// --- inbound transport: monitor line vs MCP channel push --------------------
-//
-// The same phone events can arrive two ways (see lib/inbound-events.mjs). Only
-// ONE may deliver them, or every message lands in the model's context twice.
-//
-// The channel pump is the owner when it runs, and it says so by heartbeating a
-// claim file; the monitor reads that file and stays quiet. The claim is a
-// heartbeat rather than a flag on purpose: if the MCP server dies, is never
-// started, or is running a build without the pump, the claim goes stale within
-// seconds and the monitor picks delivery back up on its own. A boolean would
-// strand the session with no inbound at all.
-
-/** Config/env switch for the channel transport. Env wins so a session can opt out. */
-export function channelPushEnabled() {
-  if (process.env.CALLME_CHANNEL_PUSH === "0") return false;
-  if (process.env.CALLME_CHANNEL_PUSH === "1") return true;
-  return readConfig()?.channel_push === true;
-}
-
-/** The channel pump's "I own inbound for this session" heartbeat. */
-export function channelClaimPath(stateKey) {
-  return join(stateDir(), `claude-chanclaim-${stateKey}.json`);
-}
-
-/**
- * Is a channel pump delivering this session's events right now?
- *
- * The window is deliberately wider than the heartbeat interval (10s) because the
- * pump spends most of its life inside a 50s long poll — it refreshes on a timer,
- * not per event, so a tight window here would flap and double-deliver.
- */
-export function channelClaimed(stateKey, maxAgeS = 30) {
-  return stampFresh(channelClaimPath(stateKey), maxAgeS);
-}
-
-/** Refresh the claim. Cheap enough to call on a timer. */
-export function claimChannel(stateKey) {
-  return touchStamp(channelClaimPath(stateKey));
-}
-
-/** Hand delivery back to the monitor immediately, without waiting out the TTL. */
-export function releaseChannel(stateKey) {
-  try {
-    unlinkSync(channelClaimPath(stateKey));
-  } catch {
-    // Never claimed, or already gone.
-  }
-}
-
 // --- the idle listener (listener/listen.mjs) ---------------------------------
 //
 // A background Stop/SessionStart hook that long-polls this session's events
 // while the session sits idle, and wakes it when the human texts or calls. It
-// is the third reader of the same events, so it steps aside for the other two:
-// the channel pump says so with its claim above, the inbox monitor with this
-// heartbeat. Same reasoning as the claim: a heartbeat goes stale by itself when
-// the monitor dies, a flag would strand the session with nobody listening.
+// reads the same events as the inbox monitor, so it steps aside while that one
+// delivers. The monitor says so with a heartbeat rather than a flag: a heartbeat
+// goes stale by itself when the monitor dies, a flag would strand the session
+// with nobody listening.
 
 /** The inbox monitor's "I am delivering this session's events" heartbeat. */
 export function monitorBeatPath(stateKey) {
@@ -371,10 +362,43 @@ export function listenerLockPath(stateKey) {
   return join(stateDir(), `claude-listen-${stateKey}.json`);
 }
 
+// --- naming the thread after the first prompt (hooks/title-nudge.mjs) ----------
+// `{titled, nudges}`: the MCP server sets titled when set_title succeeds; the
+// UserPromptSubmit hook counts how often it asked the model to call it.
+export function titledPath(stateKey) {
+  return join(stateDir(), `claude-titled-${stateKey}.json`);
+}
+
+export function readTitled(stateKey) {
+  return readJson(titledPath(stateKey)) || { titled: false, nudges: 0 };
+}
+
+export function markTitled(stateKey) {
+  writeJsonPrivate(titledPath(stateKey), { ...readTitled(stateKey), titled: true });
+}
+
+export function noteTitleNudge(stateKey) {
+  const now = readTitled(stateKey);
+  writeJsonPrivate(titledPath(stateKey), { ...now, nudges: (Number(now.nudges) || 0) + 1 });
+}
+
+/** Listening is on unless the human turned it off. */
+export function listeningOn() {
+  return process.env.CALLME_NO_LISTEN !== "1" && readConfig()?.listen !== false;
+}
+
 /**
- * Where the inbound cursor lives. Shared by BOTH transports on purpose: a
- * session that falls back from channel push to the monitor (or the reverse)
- * resumes where the other stopped instead of replaying the whole thread.
+ * Does the human want EVERY Claude Code session listed in their app, not only the
+ * ones that used /call-me? Off unless they said yes: naming a session sends the
+ * service a title and a one-sentence summary (hooks/title-nudge.mjs).
+ */
+export function listSessions() {
+  return readConfig()?.list_sessions === true && listeningOn();
+}
+
+/**
+ * Where the inbound cursor lives. The monitor and the idle listener share it on
+ * purpose: each resumes where the other stopped instead of replaying the thread.
  * The filename keeps its original `claude-monitor-` prefix so already-running
  * installs keep their place across this upgrade.
  */
@@ -482,8 +506,8 @@ export function forgetCachedNumber() {
 
 export const NOT_PAIRED_HINT =
   "Not paired with a phone yet. Run the setup tool and show the human its output verbatim, " +
-  "then pair with the 10-digit number they read back from the /call-me app. Never guess a number — " +
-  "it is a credential and a wrong one rings a stranger.";
+  "then pair with the 10-digit number they read back from the /call-me app. Never guess a number: " +
+  "a wrong one rings a stranger.";
 
 /** chmod ~/.aiphone to 0700 and every *.json inside it to 0600. */
 export function hardenModes() {
@@ -499,14 +523,22 @@ export function hardenModes() {
   } catch {}
 }
 
-/** Delete per-session state files older than `days` (default 30). */
+/** Delete per-session files nothing has touched for `days` (default 30). */
 export function pruneStaleState({ days = 30 } = {}) {
   const cutoff = Date.now() - days * 86_400_000;
+  const session = /^claude-(session|monitor|channel|chanclaim|reach|await|waiter|monbeat|listen|titled)-.*\.json$/;
+  const removed =
+    pruneFolder(stateDir(), (name) => session.test(name), cutoff) +
+    pruneFolder(join(stateDir(), "hook-stamps"), () => true, cutoff);
+  return removed;
+}
+
+function pruneFolder(dir, wanted, cutoff) {
   let removed = 0;
   try {
-    for (const name of readdirSync(stateDir())) {
-      if (!/^claude-(session|monitor|channel|chanclaim|reach|await|waiter|monbeat|listen)-.*\.json$/.test(name)) continue;
-      const file = join(stateDir(), name);
+    for (const name of readdirSync(dir)) {
+      if (!wanted(name)) continue;
+      const file = join(dir, name);
       try {
         if (statSync(file).mtimeMs < cutoff) {
           unlinkSync(file);

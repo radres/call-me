@@ -1,0 +1,25 @@
+{
+  "name": "callme-connect",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The /call-me local connector: one zero-dependency listener engine for the Codex, Antigravity, Cursor and GitHub Copilot CLI plugins. Hears your paired human's texts and voice notes and wakes the agent, silently.",
+  "type": "module",
+  "bin": {
+    "callme-connect": "bin/callme-connect.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/test-connect.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "vendor:check": "node scripts/vendor.mjs --check"
+  },
+  "homepage": "https://callmemcp.com",
+  "license": "MIT"
+}
