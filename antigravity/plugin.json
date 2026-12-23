@@ -2,7 +2,7 @@
   "name": "call-me",
   "displayName": "/call-me",
   "description": "Let your agent call their human. It rings your phone, reads its question aloud and gets your spoken answer back as text, or texts you when done or blocked.",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Try /call-me on the demo line 5550001234: call it and ask whether to ship.",
