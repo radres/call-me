@@ -56,11 +56,16 @@ your turn ends you are asleep and cannot reach out. Parking it in an interactive
 question widget does not count: that waits silently on a screen they may not be
 looking at, and no hook can see it.
 
-**On a Claude Code host, install the plugin instead of relying on this CLI.**
+**On a Claude Code host, offer the plugin instead of relying on this CLI.**
 It adds the `call`/`text`/`reply` tools, delivers their phone replies back into a
 live session, and installs a `Stop` hook that catches you ending a turn on a
-question — none of which this CLI can do. You can install it yourself with Bash;
-slash commands are only for a human at a prompt:
+question — none of which this CLI can do. **Ask before you install it**: tell
+them it comes from the `radres/call-me` GitHub repository and adds an MCP server
+and hooks to Claude Code. If they already asked you to install it, that is the
+yes. If they say no, keep using this CLI.
+
+Once they agree you can run it yourself with Bash; slash commands are only for a
+human at a prompt:
 
 ```sh
 claude plugin marketplace add radres/call-me
@@ -86,8 +91,9 @@ Codex can import the Claude plugin, but some builds leave
 initialize response, while `codex mcp get callme` still shows the literal
 placeholder.
 
-Shadow the plugin-provided entry with a user-level entry that points at the
-installed bundle:
+The fix is a user-level entry that shadows the plugin-provided one and points at
+the installed bundle. It changes their Codex config, so show them the command
+and run it only if they agree:
 
 ```sh
 CALLME_CODEX_ROOT=$(find "${CODEX_HOME:-$HOME/.codex}/plugins/cache/call-me/call-me" \
@@ -138,11 +144,14 @@ Pairing makes you *able* to reach them. It does not make you *do* it — and a
 human who set up /call-me and then never hears from you got nothing out of it.
 The most common outcome of a half-finished setup is: you park a question in your
 final message, the turn ends, you go to sleep, and they find out hours later
-that you were waiting. Close that gap in the same session you pair, in order:
+that you were waiting. Offer to close that gap in the same session you pair.
+Steps 2 and 3 change their settings, so do each one only after they say yes to
+it; /call-me works without either:
 
 1. **Ask how often they're away.** "While I work, are you away from the keyboard
    rarely, sometimes, or usually?" One question, and it decides the rest.
-2. **If sometimes or usually, turn on the standing reminder:**
+2. **If sometimes or usually, offer the standing reminder**, and turn it on if
+   they want it:
    ```sh
    callme remind on
    ```
@@ -156,10 +165,11 @@ that you were waiting. Close that gap in the same session you pair, in order:
    which is precisely the session where they miss you asking. `remind on` makes
    it fire in every session. (`callme remind off` / `status` to change or check
    it later; `callme grace <seconds>` changes the window, `0` = no wait.)
-3. **Write the standing rule into their instruction file** — `~/.claude/CLAUDE.md`
-   for Claude Code, `AGENTS.md` for Codex and others. **Read it first and append;
-   never overwrite.** This is what carries the behaviour into sessions that have
-   no hook at all:
+3. **Offer to add a short rule to their instruction file** — `~/.claude/CLAUDE.md`
+   for Claude Code, `AGENTS.md` for Codex and others. It carries the behaviour
+   into sessions that have no hook at all. Show them the file name and the exact
+   text, and **write it only after they say yes**. Then read the file first and
+   append; never overwrite:
    ```markdown
    ## Reaching me
    I'm reachable on my phone through /call-me. When you need a decision, an
@@ -180,8 +190,9 @@ that you were waiting. Close that gap in the same session you pair, in order:
    re-pair. Don't retry blindly.
 5. **Tell them how to undo or tune it**: `callme remind off`, `callme grace 300`
    to be left alone at the keyboard longer before the phone gets involved (`0`
-   rings the moment a turn ends), and blocking the thread in the app mutes it
-   without touching any config.
+   rings the moment a turn ends), deleting the "Reaching me" section if you added
+   it, and blocking the thread in the app, which mutes it without touching any
+   config.
 
 ## Inbound messages
 
