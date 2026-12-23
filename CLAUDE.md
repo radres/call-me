@@ -75,7 +75,8 @@ gemini mcp add --transport http call-me https://callmemcp.com/mcp
 **ChatGPT** — Settings → Apps → Advanced → Developer mode → add a connector
 with the URL above (no authentication).
 
-**claude.ai** — Settings → Connectors → Add custom connector → the URL above.
+**Claude (claude.ai and the Claude apps)** — open
+[CallMeMCP Phone in Claude's directory](https://claude.ai/directory/callmemcp) and press Add.
 
 **Anything else that speaks MCP** — add a streamable-HTTP server pointing at the
 URL above, then provide the recipient number through that client's pairing or
